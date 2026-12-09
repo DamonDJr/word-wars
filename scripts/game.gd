@@ -2703,8 +2703,9 @@ func _layout_wide_boards(size: Vector2) -> void:
 		pages = _lake_pages(_wing_half)
 		lake_w = minf(lake_w, (pages[1] as Vector2).y - (pages[1] as Vector2).x - 8.0)
 	elif _fold_vertical():
-		# One board, on the crease and not merely near it: the keys are not
-		# quite symmetrical, so the middle of the lake is a few units to one side.
+		# One board, on the crease and not merely near it. The wings mirror
+		# each other, so the lake is centred on the glass, but nothing says the
+		# crease the system reports is.
 		var mid: float = fold.get_center().x
 		var reach: float = minf(mid - lk.x, lk.y - mid) - 4.0
 		lake_x = mid - reach
@@ -7216,7 +7217,7 @@ func _process(delta: float) -> void:
 	var live_keys: Array = []
 	for kp: Dictionary in _key_pops:
 		kp["life"] = float(kp["life"]) - delta / KEY_POP_TIME
-		if kp["life"] > 0.0 or _keys_down.values().has(kp["id"]):
+		if kp["life"] > 0.0 or _keys_down.values().has(kp["slot"]):
 			live_keys.append(kp)
 	_key_pops = live_keys
 
@@ -8657,7 +8658,8 @@ func _draw() -> void:
 # in the exact part of the screen you are not looking at. The information was
 # real and the distraction was worse, so the keys are plain now.
 
-## Which keys are held, for the pressed look, as `touch index -> key id`.
+## Which keys are held, for the pressed look, as `touch index -> key slot` (see
+## `_key_slot`: the id, except for the second copy of a doubled key).
 ## Cleared on release, so a finger slid off a key does not leave it looking
 ## stuck. A dictionary rather than one string because two thumbs hold two keys —
 ## the mouse, which cannot, uses index -1.
@@ -8680,9 +8682,17 @@ var _keys_down_at: Dictionary = {}
 const KEY_HELD_MAX := 1.2
 
 
-func _key_hold(index: int, id: String) -> void:
-	_keys_down[index] = id
+func _key_hold(index: int, slot: String) -> void:
+	_keys_down[index] = slot
 	_keys_down_at[index] = Time.get_ticks_msec()
+
+
+## Which drawn key this is, as against what it types. The same as the id for
+## every key but the second copy of one that is on the keyboard twice — the
+## right half's G and V in the split forms, the right FIRE held wide — so that
+## pressing one copy does not draw both as pressed.
+func _key_slot(k: Dictionary) -> String:
+	return String(k.get("slot", k["id"]))
 
 
 ## Returns whether there was anything held at `index` to let go of.
@@ -9603,7 +9613,7 @@ func _draw_keyboard() -> void:
 	for k: Dictionary in _keyboard():
 		var r: Rect2 = k["rect"]
 		var id: String = k["id"]
-		var down: bool = held.has(id)
+		var down: bool = held.has(_key_slot(k))
 		if down:
 			r = Rect2(r.position + Vector2(0, 3), r.size - Vector2(0, 3))
 
@@ -9674,14 +9684,18 @@ var _key_pops: Array = []
 const KEY_POP_TIME := 0.14
 
 
-func _pop_key(id: String) -> void:
+## `slot` says which copy of a doubled letter was pressed (see `_key_slot`), so
+## the bubble rises over the G under the thumb and not over its twin.
+func _pop_key(id: String, slot := "") -> void:
 	if id.length() != 1:
 		return
+	if slot == "":
+		slot = id
 	for kp: Dictionary in _key_pops:
-		if kp["id"] == id:
+		if kp["slot"] == slot:
 			kp["life"] = 1.0
 			return
-	_key_pops.append({"id": id, "life": 1.0})
+	_key_pops.append({"id": id, "slot": slot, "life": 1.0})
 
 
 func _draw_key_pops() -> void:
@@ -9691,14 +9705,14 @@ func _draw_key_pops() -> void:
 	var s := _kb_type_scale(size)
 	var rects := {}
 	for k: Dictionary in _keyboard():
-		rects[k["id"]] = k
+		rects[_key_slot(k)] = k
 	for kp: Dictionary in _key_pops:
-		if not rects.has(kp["id"]):
+		if not rects.has(kp["slot"]):
 			continue
-		var k: Dictionary = rects[kp["id"]]
+		var k: Dictionary = rects[kp["slot"]]
 		var r: Rect2 = k["rect"]
 		var a := clampf(float(kp["life"]) * 3.0, 0.0, 1.0)
-		if _keys_down.values().has(kp["id"]):
+		if _keys_down.values().has(kp["slot"]):
 			a = 1.0
 		var w := r.size.x * 1.45
 		var h := r.size.y * 1.15
@@ -9909,6 +9923,14 @@ func _touch_lift(size: Vector2) -> float:
 ## words, or a line already misspelt, where none of them do — every pull is equal
 ## and this is exactly the geometry it was before.
 func _key_at(p: Vector2) -> String:
+	return String(_key_hit(p).get("id", ""))
+
+
+## The same, as the key itself rather than what it types, or {} for no key.
+## What a press needs when a letter is on the keyboard twice (G and V in the split
+## forms, FIRE held wide): both copies type the same thing, but only the one
+## under the thumb should be drawn pressed, pop its bubble or teach the aim.
+func _key_hit(p: Vector2) -> Dictionary:
 	var size := get_viewport_rect().size
 	var at := p - Vector2(0.0, _touch_lift(size))
 	# This player's own thumbs, learnt from words they got right — see "learning
@@ -9917,7 +9939,7 @@ func _key_at(p: Vector2) -> String:
 		at -= _aim_offset(p, Vector2(Keyboard.key_width(_kb_size(size), _kb_form(), _wing_half),
 			Keyboard.KEY_H * _kb_type_scale(size) * _kb_stretch(size)))
 	if at.y < _key_band_top(size):
-		return ""
+		return {}
 
 	var lean: float = KEY_LEAN * _kb_type_scale(size)
 
@@ -9946,7 +9968,7 @@ func _key_at(p: Vector2) -> String:
 	if _kb_form() != Keyboard.Form.FULL:
 		limit = Keyboard.key_width(_kb_size(size), _kb_form(), _wing_half)
 
-	var best := ""
+	var best := {}
 	var best_score := INF
 	var best_dist := INF
 	for k: Dictionary in _keyboard():
@@ -9960,19 +9982,19 @@ func _key_at(p: Vector2) -> String:
 		var d := sqrt(dx * dx + dy * dy)
 		# Inside an action key is the end of the discussion.
 		if d == 0.0 and id.length() > 1:
-			return id
+			return k
 		var score := d
 		if id.length() == 1 and _letter_lives(id):
 			score -= lean
 		if score < best_score:
 			best_score = score
 			best_dist = d
-			best = id
+			best = k
 	# Tested against the true distance, not the leaned score — `lean` exists to
 	# break ties between two keys a thumb is genuinely between, and letting it
 	# also decide whether the tap was near the keyboard at all would put the
 	# reach back by most of a key on exactly the letters that can finish a word.
-	return "" if best_dist > limit else best
+	return {} if best_dist > limit else best
 
 
 # ------------------------------------------------------------ learning your aim
@@ -9999,8 +10021,12 @@ func _key_at(p: Vector2) -> String:
 ## Offsets are in key widths and heights, so what is learnt on one screen size
 ## means the same thing on another.
 var _word_taps: Array = []
-## Per thumb: [mean dx, mean dy, samples]. Loaded from the profile once.
+## Per thumb: [mean dx, mean dy, samples], for the way the glass is held now (see
+## `_aim_pref`). Loaded from the profile when first wanted, and again whenever
+## the hold changes.
 var _thumb_aim: Array = []
+## Which profile pref `_thumb_aim` was loaded from and saves back to.
+var _aim_for := ""
 var _aim_unsaved := 0
 
 const AIM_RATE := 0.03
@@ -10009,9 +10035,38 @@ const AIM_FULL := 160
 const AIM_CAP := 0.25
 
 
-func _aim_load() -> void:
+## Where the aim for the current hold is kept. One per shape of keyboard,
+## because a thumb lands differently on each. Typing on the phone keyboard, the
+## thumbs come up from below. On the wings of a Duo held open, they come in from
+## the sides, and held as a laptop the keys are lying on a table. One average
+## over all of them was the wrong correction for every one. "aim" is the phone
+## keyboard's, and what everybody's learnt aim was saved as before the others
+## existed, so nobody loses theirs.
+func _aim_pref() -> String:
+	match _kb_form():
+		Keyboard.Form.WINGS:
+			return "aim_wings"
+		Keyboard.Form.SPLIT:
+			return "aim_split"
+	return "aim_table" if _fold_horizontal() else "aim"
+
+
+## The aim for the hold the glass is in now, loading it if that has changed
+## since it was last asked for. What was learnt for the old hold is saved first.
+func _aim_ready() -> Array:
+	var want := _aim_pref()
+	if _thumb_aim.is_empty() or _aim_for != want:
+		if not _thumb_aim.is_empty():
+			_aim_save()
+		_aim_load(want)
+	return _thumb_aim
+
+
+func _aim_load(pref := "") -> void:
+	_aim_for = pref if pref != "" else _aim_pref()
+	_aim_unsaved = 0
 	_thumb_aim = [[0.0, 0.0, 0], [0.0, 0.0, 0]]
-	var saved = Profile.pref("aim")
+	var saved = Profile.pref(_aim_for)
 	if saved is Array and (saved as Array).size() == 2:
 		for h in 2:
 			var v = saved[h]
@@ -10020,21 +10075,32 @@ func _aim_load() -> void:
 
 
 ## Where on the key the tap at `p` landed, recorded against the word in progress.
+##
+## Measured against the copy of the key nearest the tap. G and V are on both
+## halves of a split keyboard, and a right-thumb G measured against the left
+## half's G would read as a miss by a third of the glass.
 func _note_tap(id: String, p: Vector2) -> void:
 	if id.length() != 1 or phase != Phase.PLAY:
 		return
+	var size := get_viewport_rect().size
+	var at := p - Vector2(0.0, _touch_lift(size))
+	var best := Rect2()
+	var best_d := INF
 	for k: Dictionary in _keyboard():
 		if k["id"] == id:
 			var r: Rect2 = k["rect"]
-			var size := get_viewport_rect().size
-			var at := p - Vector2(0.0, _touch_lift(size))
-			_word_taps.append({
-				"id": id,
-				"dx": (at.x - r.get_center().x) / r.size.x,
-				"dy": (at.y - r.get_center().y) / r.size.y,
-				"half": 0 if p.x < size.x * 0.5 else 1,
-			})
-			return
+			var d := r.get_center().distance_squared_to(at)
+			if d < best_d:
+				best_d = d
+				best = r
+	if best_d == INF:
+		return
+	_word_taps.append({
+		"id": id,
+		"dx": (at.x - best.get_center().x) / best.size.x,
+		"dy": (at.y - best.get_center().y) / best.size.y,
+		"half": 0 if p.x < size.x * 0.5 else 1,
+	})
 
 
 ## A word was accepted: its taps were aimed at exactly its letters.
@@ -10044,10 +10110,9 @@ func _aim_learn(word: String, taps: Array) -> void:
 	for i in taps.size():
 		if String(taps[i]["id"]) != word[i]:
 			return
-	if _thumb_aim.is_empty():
-		_aim_load()
+	var aim := _aim_ready()
 	for t: Dictionary in taps:
-		var a: Array = _thumb_aim[int(t["half"])]
+		var a: Array = aim[int(t["half"])]
 		# A plain mean until the warm-up is done, then a slow moving average, so
 		# early samples count fully and later ones can still follow a player who
 		# changes how they hold the phone.
@@ -10063,18 +10128,16 @@ func _aim_learn(word: String, taps: Array) -> void:
 
 
 func _aim_save() -> void:
-	if _thumb_aim.is_empty() or _aim_unsaved == 0:
+	if _thumb_aim.is_empty() or _aim_unsaved == 0 or _aim_for == "":
 		return
 	_aim_unsaved = 0
-	Profile.set_pref("aim", _thumb_aim.duplicate(true))
+	Profile.set_pref(_aim_for, _thumb_aim.duplicate(true))
 
 
 ## The learnt offset for a tap at `p`, in screen units, for a key of `key_size`.
 ## Fades in between the warm-up and full confidence rather than switching on.
 func _aim_offset(p: Vector2, key_size: Vector2) -> Vector2:
-	if _thumb_aim.is_empty():
-		_aim_load()
-	var a: Array = _thumb_aim[0 if p.x < get_viewport_rect().size.x * 0.5 else 1]
+	var a: Array = _aim_ready()[0 if p.x < get_viewport_rect().size.x * 0.5 else 1]
 	var n := int(a[2])
 	if n < AIM_WARMUP:
 		return Vector2.ZERO
@@ -17628,11 +17691,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_touch_input = true
 		if st.pressed:
 			if _keys_live():
-				var key := _key_at(st.position)
-				if key != "":
-					_key_hold(st.index, key)
+				var hit := _key_hit(st.position)
+				if not hit.is_empty():
+					var key := String(hit["id"])
+					_key_hold(st.index, _key_slot(hit))
 					_note_tap(key, st.position)
-					_pop_key(key)
+					_pop_key(key, _key_slot(hit))
 					_press_key_input(key)
 					return
 		elif _keys_down.has(st.index):
@@ -17721,11 +17785,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
 			if mb.button_index == MOUSE_BUTTON_LEFT:
-				var hit := _key_at(get_viewport().get_mouse_position())
+				var hit := _key_hit(get_viewport().get_mouse_position())
 				if mb.pressed:
-					if hit != "":
-						_key_hold(-1, hit)
-						_press_key_input(hit)
+					if not hit.is_empty():
+						_key_hold(-1, _key_slot(hit))
+						_press_key_input(String(hit["id"]))
 						return
 				elif _keys_down.has(-1):
 					_key_let_go(-1)

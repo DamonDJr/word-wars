@@ -24,6 +24,7 @@ extends SceneTree
 ## Headless works here, unlike the shot tools: nothing is rendered, only laid out.
 
 const Poses = preload("res://tools/duo_poses.gd")
+const WWKeyboard = preload("res://scripts/keyboard.gd")
 
 ## What a key must measure, in inches. The iPhone 15's keys are 0.23 x 0.33 and
 ## are the floor: a Duo must not be asked to type on less than a phone is.
@@ -260,9 +261,11 @@ func _check_layout(name: String) -> void:
 	# Held as a laptop the lower half is all keyboard: the whole keyboard, not the
 	# split one (G and H side by side, no lake between them), starting straight
 	# under the strip for the word being typed.
+	# The first copy of each key, which for a doubled letter is the left half's.
 	var by_id := {}
 	for kk: Dictionary in keys:
-		by_id[String(kk["id"])] = kk["rect"]
+		if not by_id.has(String(kk["id"])):
+			by_id[String(kk["id"])] = kk["rect"]
 	if fold.has_area() and fold.size.x > fold.size.y:
 		var g: Rect2 = by_id["g"]
 		var h: Rect2 = by_id["h"]
@@ -281,12 +284,18 @@ func _check_layout(name: String) -> void:
 	if fold.has_area() and fold.size.y >= fold.size.x:
 		var left_page := true
 		var right_page := true
-		for id: String in ["q", "w", "e", "r", "t", "a", "s", "d", "f", "g", "z", "x", "c", "v"]:
-			left_page = left_page and (by_id[id] as Rect2).end.x <= fold.position.x
-		for id: String in ["y", "u", "i", "o", "p", "h", "j", "k", "l", "b", "n", "m"]:
-			right_page = right_page and (by_id[id] as Rect2).position.x >= fold.end.x
+		for kb: Dictionary in keys:
+			if not kb.has("half"):
+				continue
+			if int(kb["half"]) == 0:
+				left_page = left_page and (kb["rect"] as Rect2).end.x <= fold.position.x
+			else:
+				right_page = right_page and (kb["rect"] as Rect2).position.x >= fold.end.x
 		_expect("held as a book the keys split, a half on each page",
 			left_page and right_page, "left=%s right=%s" % [left_page, right_page])
+
+	if game._kb_form() != WWKeyboard.Form.FULL:
+		_check_split(keys, size)
 
 	# Tapping the middle of a key types that key. `_key_at` takes a point a
 	# finger's lift below where it means, so the test supplies it.
@@ -363,6 +372,104 @@ func _check_layout(name: String) -> void:
 	else:
 		_expect("held tall there is one FIRE bar", fires.size() == 1,
 			"%d keys" % fires.size())
+
+
+## A split keyboard is the whole keyboard cut down the middle: each half keeps
+## the rows' stagger, and G and V, which straddle the cut, are on both halves.
+## Held wide, a doubled key is one key per thumb. Pressing one copy presses that
+## copy, and the aim it teaches is measured against it, not against its twin.
+func _check_split(keys: Array, size: Vector2) -> void:
+	var halves := [{}, {}]
+	for k: Dictionary in keys:
+		if k.has("half"):
+			(halves[int(k["half"])] as Dictionary)[String(k["id"])] = k
+	var left: Dictionary = halves[0]
+	var right: Dictionary = halves[1]
+	_expect("G and V are on both halves, and nothing else is",
+		left.has("g") and right.has("g") and left.has("v") and right.has("v")
+			and left.size() + right.size() == 26 + 2 + 2,
+		"left %s, right %s" % [left.keys(), right.keys()])
+
+	var q: Rect2 = left["q"]["rect"]
+	var a: Rect2 = left["a"]["rect"]
+	var z: Rect2 = left["z"]["rect"]
+	var pitch: float = left["w"]["rect"].position.x - q.position.x
+	_expect("the left half is staggered like a phone's: A half a key in, Z one and a half",
+		absf(a.position.x - q.position.x - pitch * 0.5) < 0.5 \
+			and absf(z.position.x - q.position.x - pitch * 1.5) < 0.5,
+		"Q %.0f, A %.0f, Z %.0f, pitch %.0f" % [q.position.x, a.position.x, z.position.x, pitch])
+	var y: Rect2 = right["y"]["rect"]
+	var u: Rect2 = right["u"]["rect"]
+	var h: Rect2 = right["h"]["rect"]
+	var b: Rect2 = right["b"]["rect"]
+	_expect("...and so is the right: H between Y and U, B under H",
+		absf(h.get_center().x - (y.get_center().x + u.get_center().x) * 0.5) < 0.5 \
+			and absf(b.position.x - h.position.x) < 0.5,
+		"Y %.0f, U %.0f, H %.0f, B %.0f" % [y.position.x, u.position.x, h.position.x, b.position.x])
+
+	# CLR and DEL stand off Z and M by more than a letter's gap, the way iOS's
+	# shift and backspace do. CLR loses the whole word, so a thumb reaching for
+	# Z that lands a little short must land in the gap, where Z can still win it.
+	var letter_gap: float = left["w"]["rect"].position.x - q.end.x
+	var clr := Rect2()
+	var del := Rect2()
+	for ka: Dictionary in keys:
+		if ka["id"] == "clear":
+			clr = ka["rect"]
+		elif ka["id"] == "back":
+			del = ka["rect"]
+	var m: Rect2 = right["m"]["rect"]
+	_expect("CLR and DEL stand off Z and M by a wider gap than the letters'",
+		z.position.x - clr.end.x > letter_gap * 3.0 \
+			and del.position.x - m.end.x > letter_gap * 3.0,
+		"CLR..Z %.0f, M..DEL %.0f, letters %.0f" % [z.position.x - clr.end.x,
+			del.position.x - m.end.x, letter_gap])
+	var tap_z: Vector2 = Vector2((clr.end.x + z.position.x) * 0.5 + 2.0, z.get_center().y) \
+		+ Vector2(0.0, game._touch_lift(size))
+	_expect("...and a tap in that gap nearer Z is Z",
+		game._key_at(tap_z) == "z", game._key_at(tap_z))
+
+	# Mirror images: the lake between the halves is in the middle of the glass.
+	var left_reach := 0.0
+	var right_reach := 0.0
+	for k2: Dictionary in keys:
+		if not k2.has("half"):
+			continue
+		var r: Rect2 = k2["rect"]
+		if int(k2["half"]) == 0:
+			left_reach = maxf(left_reach, r.end.x)
+		else:
+			right_reach = maxf(right_reach, size.x - r.position.x)
+	_expect("the halves mirror each other", absf(left_reach - right_reach) < 0.5,
+		"left reaches %.1f, right %.1f" % [left_reach, right_reach])
+
+	# A press on the right half's G is that G: drawn pressed and popped alone.
+	var g2: Dictionary = right["g"]
+	var lift: float = game._touch_lift(size)
+	var at: Vector2 = (g2["rect"] as Rect2).get_center() + Vector2(0.0, lift)
+	var hit: Dictionary = game._key_hit(at)
+	_expect("the right half's G types G, as its own key",
+		String(hit.get("id", "")) == "g" and game._key_slot(hit) == "g2",
+		"%s" % hit)
+	game._pop_key("g", game._key_slot(hit))
+	_expect("...and its bubble goes over it, not over the left half's",
+		game._key_pops.size() == 1 and String(game._key_pops[0]["slot"]) == "g2")
+	game._key_pops.clear()
+
+	# Its tap is measured against it: dead centre is no offset at all, not a
+	# third of the glass to the right of the other G.
+	var was: Array = game._word_taps.duplicate()
+	game._word_taps = []
+	game._note_tap("g", at)
+	var tap: Dictionary = game._word_taps[0] if not game._word_taps.is_empty() else {}
+	_expect("...and teaches the aim against itself",
+		not tap.is_empty() and absf(float(tap["dx"])) < 0.01 and int(tap["half"]) == 1,
+		"%s" % tap)
+	game._word_taps = was
+
+	# Each hold keeps its own aim.
+	var want: String = "aim_wings" if game.wide_touch else "aim_split"
+	_expect("this hold learns its own aim (%s)" % want, game._aim_pref() == want)
 
 
 ## Scroll the title to the end and ask where its last door is. Run in every pose

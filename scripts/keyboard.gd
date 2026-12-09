@@ -35,8 +35,9 @@ const DIGITS := "23456789"
 ## in any case; the middle of the glass is not where they are.
 enum Form { FULL, SPLIT, WINGS }
 
-## How much of the width each wing takes. Less than SPLIT's 0.42 because the
-## board stands in the lake between them, and a board is six columns wide.
+## How much of the width each wing's top row takes. The staggered rows under it
+## reach half a key further in (see `SPLIT_ROWS`). Less than SPLIT's 0.42 because
+## the board stands in the lake between the wings, and a board is six columns wide.
 const WING_HALF := 0.31
 ## The narrowest a wing is allowed to be squeezed to when a fold takes room out of
 ## the middle. 0.25 of a 1280-wide glass is a key 0.27in across: smaller than a
@@ -49,10 +50,36 @@ const WING_KEY_H_FRAC := 0.087
 const WING_KEY_H_MIN := 58.0
 const WING_KEY_H_MAX := 86.0
 
-## SPLIT's rows, as [left half, right half]. The same division iOS uses, which
-## is worth copying not because it is optimal but because it is the split every
-## thumb in the world has already learned.
-const SPLIT_ROWS := [["qwert", "yuiop"], ["asdfg", "hjkl"], ["zxcv", "bnm"]]
+## SPLIT's rows, as [left half, right half]: the whole keyboard cut down the
+## middle, with every letter where it stands on FULL. That includes the stagger,
+## so A sits half a key right of Q and Z a key and a half, the way it does on
+## every phone.
+##
+## G and V are in both halves. On a staggered keyboard they are the two letters
+## that straddle the cut: G runs from half a key left of the seam to half a key
+## right of it, and so does V. Wherever the cut goes, one thumb has to reach
+## across for them. iOS's split keyboard gives each thumb its own copy, and so
+## does this one. T and Y, H and B are not doubled because each sits wholly on
+## one side.
+##
+## This used to be a different shape: each half's rows pushed flat against its
+## outer edge with no stagger, ASDFG directly under QWERT and HJKL directly under
+## UIOP. It read tidier and typed worse. Every thumb that learnt to type on a
+## phone aims at the staggered key, so D was aimed for half a key right of where
+## it was drawn, and G and H, the two keys furthest from either thumb, were each
+## where only one thumb could reach them.
+const SPLIT_ROWS := [["qwert", "yuiop"], ["asdfg", "ghjkl"], ["zxcv", "vbnm"]]
+
+## CLR and DEL in the split forms, in key pitches (a key plus one gap). They
+## follow iOS's split shift and backspace: a tenth wider than a letter's pitch,
+## standing off Z and M by most of a key's gap rather than by one.
+##
+## FULL's are half a letter wider than a letter and sit one gap from Z. In a
+## split that puts CLR right where a thumb reaching for Z lands when it falls
+## short, and CLR loses the whole word. The gap this leaves belongs to Z and M
+## in `_key_at`, like any other gap, and Z and M get the dictionary's lean in it
+## when they can continue the word.
+const SPLIT_ACT_PITCH := 1.1
 
 ## Everything is derived from these, so the whole keyboard resizes by changing
 ## two numbers rather than by moving thirty rectangles.
@@ -149,15 +176,9 @@ static func _metrics(size: Vector2, bottom: float,
 		"kw": kw,
 		# The two ends of the bottom row, at iOS's proportion for shift and
 		# backspace: half a letter wider than a letter. In FULL that lets the
-		# seven centred letters leave exactly one gap either side; in SPLIT it
-		# is simply the size a key that is not a letter gets.
+		# seven centred letters leave exactly one gap either side. The split
+		# forms size theirs differently: see `SPLIT_ACT_PITCH`.
 		"act_w": (kw * 3.0 + gap) * 0.5,
-		# The widest row a cluster has to hold is five keys — see `SPLIT_ROWS`.
-		# The bottom rows are shorter in letters but carry an action key, so
-		# they run wider than this and are allowed to; they overhang *inward*,
-		# into the gap between the halves, which is the one direction with
-		# room to spare.
-		"cluster_w": kw * 5.0 + gap * 4.0,
 		"top": bottom - action_h - gap - float(ROWS.size()) * (key_h + gap),
 	}
 
@@ -172,9 +193,9 @@ static func _metrics(size: Vector2, bottom: float,
 ## 0.42 leaves a sixth of the screen between the clusters. That is wide enough
 ## that neither thumb can reach across it — which is the whole point of the form,
 ## and also what makes the dead-zone rule in `_key_at` worth having — while still
-## handing each half keys about four fifths the width of FULL's. The bottom rows
-## carry an action key and overhang inward past this; that is allowed and is what
-## the gap is for.
+## handing each half keys about four fifths the width of FULL's. The staggered
+## rows under the top one reach half a key further in than this, so between them
+## the gap is narrower. That is allowed, and it is what the gap is for.
 const SPLIT_HALF := 0.42
 
 
@@ -204,6 +225,12 @@ static func key_width(size: Vector2, form := Form.FULL, half := WING_HALF) -> fl
 ## letter keys, or "back" / "clear" / "fire" for the three actions — so the
 ## caller matches on a string rather than on a position, and the layout stays
 ## free to move.
+##
+## An id can appear twice: G and V in the split forms, FIRE held wide. The
+## second copy carries a `"slot"` of its own ("g2", "fire2") so the game can
+## press and pop the one under the thumb rather than both. Every other key's
+## slot is its id; ask with `k.get("slot", k["id"])`. A split form's letters
+## also carry `"half"`, 0 for the left and 1 for the right.
 ##
 ## DEL used to sit at the bottom left, sharing the action row with FIRE, and it
 ## was the single most complained-about thing on the screen: every phone keyboard
@@ -296,18 +323,13 @@ static func _digit_keys(size: Vector2, m: Dictionary) -> Array:
 
 ## SPLIT's keys: two thumb-sized halves pinned to the two edges of the glass.
 ##
-## Each half is aligned to the edge it hangs off — the left rows all start at
-## the left margin, the right rows all end at the right one — so the outer
-## column of keys is a straight line under the thumb that has to reach it, and
-## the raggedness is pushed to the inner edge where there is nothing to collide
-## with. Centring the rows within each half instead would trade a tidy inner
-## edge for a wobbly outer one, which is the wrong way round: nobody aims at the
-## middle of this keyboard, and everybody aims at its edges.
-##
-## That alignment is also what makes the two action keys fall out for free. CLR
-## is the first thing in the left bottom row and DEL the last thing in the right
-## one, which puts them on the outer edges — where shift and backspace sit on
-## every phone keyboard, and where the two thumbs are already resting.
+## Each half is a copy of FULL's ten-key block cut at the seam. The left copy
+## starts on the left margin and the right copy ends on the right margin, and a
+## key is wherever it falls in its copy. So each row keeps FULL's stagger (see
+## `SPLIT_ROWS`), and CLR and DEL land on the outer edges of the bottom row,
+## where shift and backspace sit on every phone keyboard and the two thumbs are
+## already resting. The two halves come out mirror images of each other, which
+## is also what puts the lake in the middle of the glass.
 ##
 ## FIRE stays one key spanning the whole width rather than becoming a pair, one
 ## per half. A pair is better for the thumbs and worse for everything else: two
@@ -333,54 +355,54 @@ static func _split_letters(size: Vector2, m: Dictionary) -> Array:
 	var gap: float = m["gap"]
 	var key_h: float = m["key_h"]
 	var kw: float = m["kw"]
-	var act_w: float = m["act_w"]
+	var act_w: float = SPLIT_ACT_PITCH * (kw + gap)
 	var top: float = m["top"]
-	var right_edge: float = size.x - SIDE
+	# FULL's ten-key block at this key width, and where each half's copy of it
+	# starts. Every position below is the one `keys` gives in FULL, measured
+	# from one of these two origins instead of from the edge of the glass.
+	var block: float = kw * 10.0 + gap * 9.0
+	var origin: Array = [SIDE, size.x - SIDE - block]
+	var last: int = ROWS.size() - 1
 
-	for r in SPLIT_ROWS.size():
+	for r in ROWS.size():
+		var row: String = ROWS[r]
 		var y: float = top + float(r) * (key_h + gap)
-		var last: bool = r == SPLIT_ROWS.size() - 1
-		var pair: Array = SPLIT_ROWS[r]
-
-		# Left half, laid out rightward from the left margin, with CLR taking
-		# the outer slot on the bottom row.
-		var x: float = SIDE
-		if last:
+		var span: float = float(row.length()) * kw + float(row.length() - 1) * gap
+		var indent: float = (block - span) * 0.5
+		if r == last:
 			out.append({
-				"id": "clear", "label": "CLR",
-				"rect": Rect2(x, y, act_w, key_h),
+				"id": "clear", "label": "CLR", "half": 0,
+				"rect": Rect2(origin[0], y, act_w, key_h),
 			})
-			x += act_w + gap
-		var left: String = pair[0]
-		for i in left.length():
+		for h in 2:
+			var letters: String = SPLIT_ROWS[r][h]
+			for ch in letters:
+				var k := {
+					"id": ch, "label": ch.to_upper(), "half": h,
+					"rect": Rect2(float(origin[h]) + indent + float(row.find(ch)) * (kw + gap),
+						y, kw, key_h),
+				}
+				# The right half's copy of a letter the left half also has.
+				if h == 1 and String(SPLIT_ROWS[r][0]).contains(ch):
+					k["slot"] = ch + "2"
+				out.append(k)
+		if r == last:
 			out.append({
-				"id": left[i], "label": left[i].to_upper(),
-				"rect": Rect2(x, y, kw, key_h),
-			})
-			x += kw + gap
-
-		# Right half. Measured first and then laid out from the resulting left
-		# edge, because the row has to *end* on the margin and the number of
-		# keys in it changes from row to row.
-		var right: String = pair[1]
-		var span: float = float(right.length()) * kw \
-			+ float(right.length() - 1) * gap
-		if last:
-			span += act_w + gap
-		x = right_edge - span
-		for i in right.length():
-			out.append({
-				"id": right[i], "label": right[i].to_upper(),
-				"rect": Rect2(x, y, kw, key_h),
-			})
-			x += kw + gap
-		if last:
-			out.append({
-				"id": "back", "label": "DEL",
-				"rect": Rect2(x, y, act_w, key_h),
+				"id": "back", "label": "DEL", "half": 1,
+				"rect": Rect2(float(origin[1]) + block - act_w, y, act_w, key_h),
 			})
 
 	return out
+
+
+## How far a split half reaches in from its edge of the glass, at its widest
+## row. The halves mirror each other, so one number serves both.
+static func _half_reach(keys: Array) -> float:
+	var reach := 0.0
+	for k: Dictionary in keys:
+		if int(k.get("half", -1)) == 0:
+			reach = maxf(reach, (k["rect"] as Rect2).end.x - SIDE)
+	return reach
 
 
 ## Total height, so a caller can work out what is left for everything else.
@@ -488,7 +510,6 @@ static func _wing_metrics(size: Vector2, bottom: float,
 		"gap": gap, "key_h": key_h, "action_h": key_h, "wide": size.x - SIDE * 2.0,
 		"kw": kw,
 		"act_w": (kw * 3.0 + gap) * 0.5,
-		"cluster_w": kw * 5.0 + gap * 4.0,
 		"top": bottom - rows * key_h - (rows - 1.0) * gap,
 	}
 
@@ -503,27 +524,16 @@ static func wing_key_h(size: Vector2) -> float:
 ## The clear space between the two wings, as (left edge, right edge): where the
 ## board stands, and where FIRE is.
 ##
-## The intersection of every row, not the bottom one. The two halves are aligned
-## to the screen's edges and ragged inward, so the right half's top row (five
-## keys, YUIOP) reaches further toward the middle than its bottom row (BNM and
-## DEL), and the left half's bottom row (CLR and ZXCV) reaches further than its
-## top. A board sized against one row stands on the keys of another — the first
-## render of this layout had the board's right edge sitting on the Y.
+## Measured off the keys themselves, at the widest row of each half. The halves
+## are ragged on their inner edge, so a board sized against one row stands on
+## the keys of another. The first render of this layout had the board's right
+## edge sitting on the Y. The staggered rows (ASDFG, CLR+ZXCV and their mirrors)
+## are the widest, half a key wider than QWERT and YUIOP.
 static func lake(size: Vector2, half := WING_HALF) -> Vector2:
 	var m := _wing_metrics(size, 0.0, half)
 	var gap: float = m["gap"]
-	var kw: float = m["kw"]
-	var act_w: float = m["act_w"]
-	# Left rows: QWERT, ASDFG, CLR+ZXCV — each from the left margin.
-	var five: float = SIDE + 5.0 * kw + 4.0 * gap
-	var bottom_left: float = SIDE + act_w + gap + 4.0 * kw + 3.0 * gap
-	var left_end: float = maxf(five, bottom_left)
-	# Right rows: YUIOP, HJKL, BNM+DEL — each from the right margin.
-	var r_top: float = size.x - SIDE - (5.0 * kw + 4.0 * gap)
-	var r_mid: float = size.x - SIDE - (4.0 * kw + 3.0 * gap)
-	var r_bot: float = size.x - SIDE - (act_w + gap + 3.0 * kw + 2.0 * gap)
-	var right_start: float = minf(r_top, minf(r_mid, r_bot))
-	return Vector2(left_end + gap * 2.0, right_start - gap * 2.0)
+	var reach := _half_reach(_split_letters(size, m))
+	return Vector2(SIDE + reach + gap * 2.0, size.x - SIDE - reach - gap * 2.0)
 
 
 ## WINGS' keys: SPLIT's two halves, and a FIRE bar under each.
@@ -533,7 +543,7 @@ static func lake(size: Vector2, half := WING_HALF) -> Vector2:
 ## can be pressed at once and a lone bar cannot. It was the wrong trade: FIRE is
 ## the press made most often and in the most hurry, and in the middle of a glass
 ## held in two hands it is further from both thumbs than any letter is. Each bar
-## is as wide as the five keys above it and ends where they do, so it sits
+## is as wide as the bottom row above it and ends where it does, so it sits
 ## exactly under the thumb that is already there. Two thumbs landing together is
 ## handled by the game (`_press_key_input`), which takes the second as the same
 ## press.
@@ -541,14 +551,14 @@ static func _wing_keys(size: Vector2, m: Dictionary, _half := WING_HALF) -> Arra
 	var out: Array = _split_letters(size, m)
 	var key_h: float = m["key_h"]
 	var gap: float = m["gap"]
-	var w: float = m["cluster_w"]
+	var w := _half_reach(out)
 	var y: float = float(m["top"]) + float(ROWS.size()) * (key_h + gap)
 	out.append({
 		"id": "fire", "label": "FIRE",
 		"rect": Rect2(SIDE, y, w, key_h),
 	})
 	out.append({
-		"id": "fire", "label": "FIRE",
+		"id": "fire", "label": "FIRE", "slot": "fire2",
 		"rect": Rect2(size.x - SIDE - w, y, w, key_h),
 	})
 	return out
