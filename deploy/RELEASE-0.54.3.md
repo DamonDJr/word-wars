@@ -15,7 +15,7 @@ Checked against App Store Connect on 9 December 2026:
 | | Binary | Listing | State |
 |---|---|---|---|
 | Previous | `0.54.2` build 4 | **1.7.1** | `READY_FOR_SALE`, created 11 November |
-| This one | `0.54.3` build 1 | **1.7.2**, suggested | TestFlight first |
+| This one | `0.54.3` build 1 | **1.7.2**, suggested | `VALID`, uploaded 9 December from `crossplay` at `dece9c0` |
 
 0.54.2 can take no more builds now that 1.7.1 is approved, which is why this is
 0.54.3 rather than 0.54.2 build 5.
@@ -101,4 +101,7 @@ turned off in SETTINGS.
 RUNNER=xcode-27 XCODE=27.1 tools/ship-ios-crossplay.sh
 ```
 
-The same runner and Xcode as 0.54.2 (`xcode-27`, Xcode 27.1 `27A9275`).
+Build 1 is commit `dece9c0` on `crossplay`, built by CI run 48305292251 on
+GitHub's `xcode-27` image, the same runner and Xcode as 0.54.2. The IPA reads
+`DTXcodeBuild 27A9275` and `DTSDKName iphoneos27.1`. It is processed and valid,
+and export compliance is already answered (exempt).
